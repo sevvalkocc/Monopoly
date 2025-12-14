@@ -203,7 +203,7 @@ public class GameController implements Initializable {
                 tableGrid.add(setStack, c, r);
             }
 
-            double offset = setStack.getChildren().size() * 30;
+            double offset = setStack.getChildren().size() * 25;
             cardVisual.setTranslateY(offset);
             cardVisual.setTranslateX(0);
             setStack.getChildren().add(cardVisual);
