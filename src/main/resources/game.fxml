@@ -34,6 +34,6 @@
       <HBox fx:id="opponentHandBox" alignment="CENTER" minHeight="150.0" prefHeight="100.0" prefWidth="200.0" BorderPane.alignment="CENTER" />
    </top>
    <right>
-    <Button fx:id="finishTurnBtn" mnemonicParsing="false" onAction="#onFinishTurnClick" prefWidth="100.0" text="TURU BİTİR" textFill="#0817ec" BorderPane.alignment="CENTER" />
+    <Button fx:id="finishTurnBtn" mnemonicParsing="false" onAction="#onFinishTurnClick" prefWidth="100.0" text="END TURN" textFill="#0817ec" BorderPane.alignment="CENTER" />
    </right>
 </BorderPane>
