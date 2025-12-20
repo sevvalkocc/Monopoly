@@ -20,7 +20,7 @@
         </font>
     </Label>
     
-    <Label text="Oyuncu Adını Gir" textFill="white">
+    <Label text="Enter Player Name" textFill="white">
         <font>
             <Font size="20" />
         </font>
@@ -29,7 +29,7 @@
     <TextField fx:id="playerNameField" maxWidth="300" promptText="Senin İsmin"
                style="-fx-font-size: 18; -fx-padding: 12;" />
     
-    <Button fx:id="startBtn" onAction="#onStartGame" text="OYUNA KATIL" 
+    <Button fx:id="startBtn" onAction="#onStartGame" text="Join Game"
             style="-fx-background-color: #e94560; -fx-text-fill: white; -fx-font-size: 20; -fx-padding: 15 50; -fx-cursor: hand;">
     </Button>
     

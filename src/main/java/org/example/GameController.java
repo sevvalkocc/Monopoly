@@ -36,86 +36,112 @@ public class GameController implements Initializable {
     @FXML
     private Button finishTurnBtn;
 
-    // Harita ve Banka
+    // Properties grouped by color
     private Map<String, StackPane> myPropertySets = new HashMap<>();
     private Map<String, StackPane> oppPropertySets = new HashMap<>();
+
+    // Bank areas
     private StackPane myBankStack = new StackPane();
     private StackPane oppBankStack = new StackPane();
 
-    // Ba�lant�
+
+    private Label deckLabel = new Label();  // Shows card count
+
+
+    //  Network & Game State
     private Socket socket;
     private DataOutputStream out;
     private DataInputStream in;
     private boolean isMyTurn = false;
     private boolean isGameOver = false;
+    private boolean isDiscardMode = false; // Kart atma zorunluluğu modu
 
-    // Saya�lar
+    // Counters & Limits
     private int movesPlayed = 0;
     private final int MAX_MOVES = 3;
     private final int MAX_HAND_SIZE = 7;
-    private int myPropertyCol = 0;
-    private int oppPropertyCol = 0;
+    private int myPropertyCol = 1;
+    private int oppPropertyCol = 1;
 
+    //  Deck Visuals
     private List<String> deck = new ArrayList<>();
+    private StackPane drawDeckStack = new StackPane();
+    private StackPane discardPileStack = new StackPane();
 
-    // Payment Selection State
+    // Payment Logic
     private boolean isPaymentMode = false;
     private int paymentAmountNeeded = 0;
     private int paymentAmountSelected = 0;
     private List<StackPane> selectedPaymentCards = new ArrayList<>();
 
-    // Double Rent State
-    private boolean isDoublePaymentActive = false;
 
-    // Pending Action State (for Just Say No blocking)
+    // Just Say No Logic
     private String pendingActionType = null;
     private String pendingActionData = null;
 
-    // First turn flag - players don't draw 2 cards on their first turn
+     // First Turn Check
     private boolean isFirstTurn = true;
     private boolean opponentFirstTurn = true;
 
-    // Player names for winner tracking
-    private String myName = "Ben";
-    private String opponentName = "Rakip"; // Track if opponent hasn't had their first turn yet
+    // Player names
+    private String myName = "Me";
+    private String opponentName = "Opponent";
 
     @Override
     public void initialize(URL location, ResourceBundle resources) {
         // Get player name from login
-        myName = LoginController.myPlayerName;
+        myName = org.example.LoginController.myPlayerName;
 
         setupTable();
         prepareDeck();
         dealInitialHand();
 
-        // Rakip eli (Kapali)
+
         for (int i = 0; i < 5; i++)
             createCard("Kapali", "arka.png", false);
 
         finishTurnBtn.setDisable(true);
         connectToServer();
+
+        // Load CSS style file
+        Platform.runLater(() -> {
+            if (tableGrid.getScene() != null) {
+                tableGrid.getScene().getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+            }
+        });
     }
 
-    // --- 1. EKS�K OLAN METOD: setMyTurn ---
+
     private void setMyTurn(boolean t) {
         isMyTurn = t;
+        tableGrid.getStyleClass().removeAll("turn-active", "turn-inactive");  // Clean old styles
+
         if (t) {
             movesPlayed = 0;
             finishTurnBtn.setDisable(false);
             updateTurnBtn();
             playerHandBox.setOpacity(1);
+
+            // Visual: Green border & Lift hand
+            tableGrid.getStyleClass().add("turn-active");
+            playerHandBox.setTranslateY(-10);
+
         } else {
             finishTurnBtn.setDisable(true);
-            finishTurnBtn.setText("Bekleniyor...");
-            playerHandBox.setOpacity(0.5);
+            finishTurnBtn.setText("WAITING (" + opponentName + " is playing...)");
+            playerHandBox.setOpacity(0.6);
+
+            // Visual: Red border & Drop hand
+            tableGrid.getStyleClass().add("turn-inactive");
+            playerHandBox.setTranslateY(0);
         }
     }
 
     private void updateTurnBtn() {
-        finishTurnBtn.setText("TURU B�T�R (" + (MAX_MOVES - movesPlayed) + ")");
+        finishTurnBtn.setText("END TURN (" + (MAX_MOVES - movesPlayed) + ")");
     }
 
-    // --- 2. EKS�K OLAN METOD: handleIncomingMove ---
+    // Opponent Move Handling
     private void handleIncomingMove(String fileName) {
         String type = detectCardType(fileName);
         Image img = loadImg(fileName);
@@ -125,27 +151,25 @@ public class GameController implements Initializable {
         StackPane visual = new StackPane(view);
         visual.setUserData(fileName);
 
-        // Rakip hamlesi oldu�u i�in false g�nderiyoruz
         playCard(visual, type, false);
 
-        // Rakibin elindeki kapal� kartlardan birini siliyoruz
         if (!opponentHandBox.getChildren().isEmpty()) {
             opponentHandBox.getChildren().remove(0);
         }
     }
 
-    // --- 3. EKS�K OLAN METOD: showGameOverAlert ---
+    //Game Over & Win Check
     private void showGameOverAlert(String t, String m) {
         isGameOver = true;
         finishTurnBtn.setDisable(true);
         Alert a = new Alert(Alert.AlertType.INFORMATION);
-        a.setTitle("Oyun Bitti");
+        a.setTitle("Game Over");
         a.setHeaderText(t);
         a.setContentText(m);
         a.show();
     }
 
-    // --- 4. checkWin (Kazanma Kontrolu) ---
+    // checkWin
     private void checkWin() {
         int wins = 0;
         for (String c : myPropertySets.keySet()) {
@@ -153,8 +177,9 @@ public class GameController implements Initializable {
                 wins++;
             }
         }
+        // Win Condition: 3 Full Sets
         if (wins >= 3) {
-            showGameOverAlert("KAZANDIN!", "Tebrikler " + myName + "! 3 Seti Tamamladin.");
+            showGameOverAlert("YOU WON!", "Congratulations " + myName + "! You collected 3 full sets.");
             saveWinnerToJson(myName, opponentName);
             try {
                 out.writeUTF("KOMUT_KAZANDIM");
@@ -195,13 +220,13 @@ public class GameController implements Initializable {
             java.io.FileWriter writer = new java.io.FileWriter(file);
             writer.write(jsonContent);
             writer.close();
-            System.out.println("Kazanan kaydedildi: " + winner);
+            System.out.println("Winner saved: " + winner);
         } catch (Exception e) {
-            System.out.println("Kazanan kaydedilemedi: " + e.getMessage());
+            System.out.println("Error saving winner: " + e.getMessage());
         }
     }
 
-    // --- SERVER BAĞLANTISI (5 Kart Kurali Burada) ---
+    // --- Server Connection & Game Loop ---
     private void connectToServer() {
         new Thread(() -> {
             try {
@@ -221,50 +246,65 @@ public class GameController implements Initializable {
                         // Handle opponent name
                         if (msg.startsWith("NAME:")) {
                             opponentName = msg.substring(5);
-                            System.out.println("Rakip ismi: " + opponentName);
+                            System.out.println("Opponent Name: " + opponentName);
                             return;
                         }
 
                         if (msg.equals("KOMUT_BASLA")) {
                             setMyTurn(true);
-                            // First player starts - mark first turn as used
-                            System.out.println("Ilk oyuncu - tur basliyor, kart cekilmiyor.");
+                            System.out.println("Game Start - I am Player 1 (No Draw).");
                             isFirstTurn = false;
                         } else if (msg.equals("KOMUT_BEKLE")) {
                             setMyTurn(false);
                         } else if (msg.equals("KOMUT_TUR_DEVRET")) {
                             setMyTurn(true);
+                            long cardsInHand = playerHandBox.getChildren().stream()
+                                    .filter(node -> node instanceof StackPane)
+                                    .count();
 
-                            // 5 KART Kurali - Skip drawing on first turn
-                            int eldekiKart = playerHandBox.getChildren().size();
-                            System.out.println("Tur Basladi. Eldeki Kart: " + eldekiKart + ", Ilk Tur: " + isFirstTurn);
+                            System.out.println("TURN START. Cards in Hand: " + cardsInHand);
 
                             if (isFirstTurn) {
-                                // First turn - don't draw cards, just start playing
-                                System.out.println("Ilk tur - kart cekilmiyor.");
+                                // First turn of the game: Do not draw any cards
+                                System.out.println("First turn - Skipping draw.");
                                 isFirstTurn = false;
-                            } else if (eldekiKart == 0) {
-                                System.out.println("El bo�! 5 Kart �ekiliyor...");
-                                for (int i = 0; i < 5; i++)
-                                    drawCard();
+                            } else if (cardsInHand == 0) {
+                                // IF HAND IS EMPTY: Draw 5 Cards
+                                System.out.println("Hand empty! Drawing 5 cards...");
+                                for (int i = 0; i < 5; i++) drawCard();
                             } else {
-                                System.out.println("El dolu. 2 Kart �ekiliyor...");
+                                // IF HAND HAS CARDS: Draw 2 Cards
+                                System.out.println("Hand not empty. Drawing 2 cards...");
                                 drawCard();
                                 drawCard();
                             }
 
+                           /* int cardsInHand  = playerHandBox.getChildren().size();
+                            System.out.println("Turn Started. Cards: " + cardsInHand + ", First Turn: " + isFirstTurn);
+
+                            if (isFirstTurn) {
+                                // First turn - don't draw cards, just start playing
+                                System.out.println("First turn - Skipping draw.");
+                                isFirstTurn = false;
+                            } else if (cardsInHand == 0) {
+                                System.out.println("Hand empty! Drawing 5 cards...");
+                                for (int i = 0; i < 5; i++)
+                                    drawCard();
+                            } else {
+                                System.out.println("Drawing 2 cards...");
+                                drawCard();
+                                drawCard();
+                            } */
+
                         } else if (msg.equals("KOMUT_KAZANDIM")) {
-                            showGameOverAlert("KAYBETT�N�Z", "Rakip kazand�.");
+                            showGameOverAlert("YOU LOST", "Opponent won the game.");
                         } else if (msg.startsWith("ACTION_REQUEST:")) {
-                            // Opponent is requesting an action - we can block or accept
                             handleIncomingActionRequest(msg);
                         } else if (msg.startsWith("ACTION_ACCEPT:")) {
-                            // Opponent accepted our action - now execute it
                             handleActionAccepted(msg);
                         } else if (msg.startsWith("ACTION:")) {
                             handleIncomingAction(msg);
                         } else {
-                            // Yank� Kontrol�: S�ra bendeyse gelen kart mesaj�n� yoksay
                             if (isMyTurn)
                                 return;
                             handleIncomingMove(msg);
@@ -272,24 +312,28 @@ public class GameController implements Initializable {
                     });
                 }
             } catch (IOException e) {
-                System.out.println("Ba�lant� hatas�");
+                handleConnectionError("Unable to connect to server or connection lost.");
             }
         }).start();
     }
 
-    // --- KART OYNAMA MANTIĞI ---
     private void playCard(StackPane cardVisual, String cardName, boolean isMyTurn) {
-        if (isMyTurn)
-            playerHandBox.getChildren().remove(cardVisual);
-
+        if (cardVisual.getParent() != null) {
+            if (cardVisual.getParent() instanceof Pane) {
+                ((Pane) cardVisual.getParent()).getChildren().remove(cardVisual);
+            }
+        }
+        // 2. Determine Card Type: Money/Action (Bank) vs Property
         if (cardName.equals("Para") || cardName.equals("Aksiyon")) {
-            cardVisual.setMouseTransparent(true);
-            double shift = (isMyTurn ? myBankStack : oppBankStack).getChildren().size() * 20;
-            cardVisual.setTranslateX(shift);
-            if (isMyTurn)
-                myBankStack.getChildren().add(cardVisual);
-            else
-                oppBankStack.getChildren().add(cardVisual);
+            addBankHoverEffect(cardVisual);
+            StackPane targetBank = isMyTurn ? myBankStack : oppBankStack;
+
+            // SAFETY CHECK: Prevent adding if card is already in the bank
+            if (!targetBank.getChildren().contains(cardVisual)) {
+                double shift = targetBank.getChildren().size() * 35;
+                cardVisual.setTranslateX(shift);
+                targetBank.getChildren().add(cardVisual);
+            }
         } else {
             String fileName = (String) cardVisual.getUserData();
             String color = getCardColor(fileName);
@@ -300,79 +344,111 @@ public class GameController implements Initializable {
                 setStack = new StackPane();
                 setStack.setAlignment(Pos.TOP_CENTER);
                 targetMap.put(color, setStack);
-                int r = isMyTurn ? 2 : 1;
+                int r = isMyTurn ? 3 : 1;
                 int c = isMyTurn ? ++myPropertyCol : ++oppPropertyCol;
                 tableGrid.add(setStack, c, r);
             }
 
-            double offset = setStack.getChildren().size() * 25;
-            cardVisual.setTranslateY(offset);
-            cardVisual.setTranslateX(0);
-            setStack.getChildren().add(cardVisual);
+            // SAFETY CHECK: Prevent adding if card is already in the set
+            if (!setStack.getChildren().contains(cardVisual)) {
+                double offset = setStack.getChildren().size() * 35;
+                cardVisual.setTranslateY(offset);
+                cardVisual.setTranslateX(0);
+                setStack.getChildren().add(cardVisual);
+            }
         }
     }
-
     private void createCard(String name, String fileName, boolean isMine) {
-        Image img = loadImg(fileName);
-        ImageView view = new ImageView(img);
-        view.setFitWidth(80);
-        view.setFitHeight(120);
-        StackPane visual = new StackPane(view);
-        visual.setUserData(fileName);
+       Image img = loadImg(fileName);
+       ImageView view = new ImageView(img);
+       view.setFitWidth(85);
+       view.setFitHeight(125);
 
-        if (isMine) {
-            visual.setOnMouseClicked(e -> {
-                // PAYMENT MODE - If in payment mode, use payment selection
-                if (isPaymentMode) {
-                    selectCardForPayment(visual);
-                    return;
-                }
+        // --- SHADOW EFFECT ---
+       javafx.scene.effect.DropShadow shadow = new javafx.scene.effect.DropShadow();
+       shadow.setColor(Color.BLACK);
+       shadow.setRadius(10);
+       view.setEffect(shadow);
 
-                // NORMAL MODE - Regular card playing logic
-                if (!isMyTurn || isGameOver)
-                    return;
-                if (movesPlayed >= MAX_MOVES) {
-                    showAlert("HAMLE Bitti", "Max 3 hamle!");
-                    return;
-                }
-                try {
-                    String type = detectCardType(fileName);
-                    if (type.equals("Aksiyon")) {
-                        playerHandBox.getChildren().remove(visual);
-                        handleActionCard(fileName);
-                        movesPlayed++;
-                        updateTurnBtn();
-                    } else {
-                        if (out != null)
-                            out.writeUTF(fileName);
-                        playCard(visual, type, true);
-                        movesPlayed++;
-                        updateTurnBtn();
-                        checkWin();
-                    }
-                } catch (Exception ex) {
-                }
-            });
-            playerHandBox.getChildren().add(visual);
-        } else {
-            opponentHandBox.getChildren().add(visual);
-        }
-    }
+       StackPane visual = new StackPane(view);
+       visual.setUserData(fileName);
 
-    // --- YARDIMCI METODLAR ---
+       if (isMine) {
+           // --- MOUSE HOVER EFFECT (GROWTH) ---
+           visual.setOnMouseEntered(e -> {
+               visual.setViewOrder(-50);
+               visual.setScaleX(1.2);
+               visual.setScaleY(1.2);
+               visual.setTranslateY(-40);
+           });
+
+           visual.setOnMouseExited(e -> {
+               visual.setViewOrder(0);
+               visual.setScaleX(1.0);
+               visual.setScaleY(1.0);
+               visual.setTranslateY(0);
+           });
+
+           // --- CLICK HANDLER (SINGLE DEFINITION) ---
+           visual.setOnMouseClicked(e -> {
+
+               if (isPaymentMode) { selectCardForPayment(visual); return; }
+               if (isDiscardMode) { discardCardToTrash(visual); return; }
+
+
+               if (!isMyTurn || isGameOver) return;
+               if (movesPlayed >= MAX_MOVES) {
+                   showAlert("NO MOVES LEFT", "You used all 3 moves!");
+                   return;
+               }
+
+               // IMPORTANT: Disable click immediately to prevent double-clicks
+               visual.setOnMouseClicked(null);
+
+               try {
+                   String type = detectCardType(fileName);
+
+                   if (type.equals("Aksiyon")) {
+                       playerHandBox.getChildren().remove(visual);
+                       handleActionCard(fileName);
+                       movesPlayed++;
+                       updateTurnBtn();
+                   } else {
+                       if (out != null) out.writeUTF(fileName);
+                       playCard(visual, type, true);
+                       movesPlayed++;
+                       updateTurnBtn();
+                       checkWin();
+                   }
+
+               } catch (IOException ioEx) {
+                   handleConnectionError("Connection to server lost.");
+               } catch (Exception runtimeEx) {
+                   System.out.println("Ignored error: " + runtimeEx.getMessage());
+               }
+           });
+
+           playerHandBox.getChildren().add(visual);
+       } else {
+           opponentHandBox.getChildren().add(visual);
+       }
+   }
+    // Draws a card from the deck. If deck is empty, reshuffles.
     private void drawCard() {
         if (deck.isEmpty()) {
-            System.out.println("Deste bitti!");
-            return;
+            System.out.println("⚠️ Deck is empty! Reshuffling new deck...");
+            prepareDeck();
         }
+        // 2. Standard Draw Operation
         String f = deck.remove(0);
         createCard(detectCardType(f), f, true);
+        if (deckLabel != null) deckLabel.setText("DECK (" + deck.size() + ")");
     }
 
     private Image loadImg(String name) {
         try {
             if (getClass().getResourceAsStream("/" + name) == null) {
-                System.out.println("RES�M YOK: " + name);
+                System.out.println("IMAGE MISSING: " + name);
                 return new Image(getClass().getResourceAsStream("/arka.png"));
             }
             return new Image(getClass().getResourceAsStream("/" + name));
@@ -434,81 +510,81 @@ public class GameController implements Initializable {
     }
 
     // Convert file name to user-friendly display name
+    // Generates a user-friendly English display name from filename
     private String getPropertyDisplayName(String fileName) {
-        if (fileName == null)
-            return "Bilinmeyen";
+        if (fileName == null) return "Unknown";
 
         String lower = fileName.toLowerCase().replace(".png", "").replace("_", " ");
+        String colorEn = "";
 
-        // Get color in Turkish
-        String colorTr = "";
+        // Map filename parts to English Color Names
         if (lower.contains("blue") && !lower.contains("light"))
-            colorTr = "Koyu Mavi";
-        else if (lower.contains("light") || lower.contains("oriental") || lower.contains("connecticut")
-                || lower.contains("vermont"))
-            colorTr = "Açık Mavi";
+            colorEn = "Dark Blue";
+        else if (lower.contains("light") || lower.contains("oriental") || lower.contains("connecticut") || lower.contains("vermont"))
+            colorEn = "Light Blue";
         else if (lower.contains("brown") || lower.contains("baltic") || lower.contains("mediterranean"))
-            colorTr = "Kahverengi";
+            colorEn = "Brown";
         else if (lower.contains("green"))
-            colorTr = "Yeşil";
+            colorEn = "Green";
         else if (lower.contains("yellow"))
-            colorTr = "Sar�";
+            colorEn = "Yellow";
         else if (lower.contains("red"))
-            colorTr = "K�rm�z�";
+            colorEn = "Red";
         else if (lower.contains("orange"))
-            colorTr = "Turuncu";
+            colorEn = "Orange";
         else if (lower.contains("pink"))
-            colorTr = "Pembe";
+            colorEn = "Pink";
         else if (lower.contains("railroad"))
-            colorTr = "Demiryolu";
+            colorEn = "Railroad";
         else if (lower.contains("utility") || lower.contains("electric") || lower.contains("water"))
-            colorTr = "Hizmet";
+            colorEn = "Utility";
 
-        // Get property name
+        // Extract Property Name
         String propName = fileName.replace(".png", "");
-        // Remove color prefix
+        // Remove color prefix (e.g., "blue_boardwalk" -> "boardwalk")
         propName = propName.replaceAll("^(blue|brown|green|yellow|red|orange|pink|lightblue|railroad|utility)_", "");
+
         // Capitalize first letter
         if (propName.length() > 0) {
             propName = propName.substring(0, 1).toUpperCase() + propName.substring(1);
         }
 
-        if (colorTr.isEmpty()) {
+        if (colorEn.isEmpty()) {
             return propName;
         }
-        return colorTr + " - " + propName;
+        return colorEn + " - " + propName;
     }
+    // --- UI Helpers ---
 
-    // Convert color code to Turkish display name
+    // Converts internal color codes (e.g., "DARK_BLUE") to English display names
     private String getColorDisplayName(String colorCode) {
-        if (colorCode == null)
-            return "Bilinmeyen";
+        if (colorCode == null) return "Unknown";
+
         switch (colorCode.toUpperCase()) {
             case "DARK_BLUE":
-                return "Koyu Mavi";
+                return "Dark Blue";
             case "LIGHT_BLUE":
-                return "Açık Mavi";
+                return "Light Blue";
             case "BROWN":
-                return "Kahverengi";
+                return "Brown";
             case "GREEN":
-                return "Ye�il";
+                return "Green";
             case "YELLOW":
-                return "Sar�";
+                return "Yellow";
             case "RED":
-                return "Kırmızı";
+                return "Red";
             case "ORANGE":
-                return "Turuncu";
+                return "Orange";
             case "PINK":
-                return "Pembe";
+                return "Pink";
             case "STATION":
-                return "Demiryolu";
+                return "Railroad";
             case "UTILITY":
-                return "Hizmet";
+                return "Utility";
             default:
                 return colorCode;
         }
     }
-
     private void showAlert(String t, String m) {
         Alert a = new Alert(Alert.AlertType.INFORMATION);
         a.setTitle(t);
@@ -521,54 +597,189 @@ public class GameController implements Initializable {
     public void onFinishTurnClick() {
         if (!isMyTurn || isGameOver)
             return;
+
+
         if (playerHandBox.getChildren().size() > MAX_HAND_SIZE) {
-            showAlert("KART LİMİTİ", "Elinde 7'den fazla kart var.");
+            int excessCards = playerHandBox.getChildren().size() - MAX_HAND_SIZE;
+
+            showAlert("HAND LIMIT EXCEEDED",
+                    "You have more than 7 cards.\nYou must discard " + excessCards + " cards to end your turn.");
+
+            isDiscardMode = true;
+
+            playerHandBox.setStyle("-fx-border-color: #e74c3c; -fx-border-width: 3; -fx-border-radius: 10; -fx-background-color: rgba(231, 76, 60, 0.1);");
             return;
         }
+
         try {
             out.writeUTF("KOMUT_TUR_DEVRET");
             setMyTurn(false);
+            isDiscardMode = false;
+            playerHandBox.setStyle("");
 
-            // Opponent will draw 2 cards when they receive our turn transfer
-            // Add 2 hidden cards to their hand display (unless it's their first turn)
             if (opponentFirstTurn) {
-                // First turn transfer to opponent - they don't draw
                 opponentFirstTurn = false;
             } else {
-                // Normal game flow - opponent draws 2 cards
                 createCard("Kapalı", "arka.png", false);
                 createCard("Kapalı", "arka.png", false);
             }
         } catch (IOException e) {
+            handleConnectionError("communication error");
         }
     }
 
     private void setupTable() {
-        tableGrid.setVgap(20);
+        if (tableGrid.getScene() != null) {
+            tableGrid.getScene().getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        }
+
+        // 1. General Table Settings
+        tableGrid.getStyleClass().add("game-table");
+        tableGrid.setVgap(15);
         tableGrid.setHgap(15);
         tableGrid.setPadding(new Insets(20));
+        tableGrid.setAlignment(Pos.CENTER);
 
-        Label lblOpp = new Label("RAKİBİN BANKASI");
-        lblOpp.setTextFill(Color.DARKRED);
-        lblOpp.setFont(Font.font("Arial", FontWeight.BOLD, 14));
-        VBox oppBox = new VBox(5, lblOpp, oppBankStack);
-        oppBox.setAlignment(Pos.CENTER);
-        tableGrid.add(oppBox, 0, 0);
+        // 2. Column Constraints (Responsive)
+        tableGrid.getColumnConstraints().clear();
 
-        Label lblMe = new Label("BENİM BANKAM");
-        lblMe.setTextFill(Color.DARKGREEN);
-        lblMe.setFont(Font.font("Arial", FontWeight.BOLD, 14));
-        VBox myBox = new VBox(5, myBankStack, lblMe);
-        myBox.setAlignment(Pos.CENTER);
-        tableGrid.add(myBox, 0, 3);
 
-        myBankStack.setOnMouseClicked(e -> showBank(myBankStack, "Benim Bankam"));
-        oppBankStack.setOnMouseClicked(e -> showBank(oppBankStack, "Rakip Bankası"));
+        ColumnConstraints bankCol = new ColumnConstraints();
+        bankCol.setPercentWidth(27);
 
-        playerHandBox.setSpacing(-30);
-        opponentHandBox.setSpacing(5);
+
+        tableGrid.getColumnConstraints().add(bankCol);
+
+        for (int i = 0; i < 7; i++) {
+            ColumnConstraints propCol = new ColumnConstraints();
+            propCol.setPercentWidth(10.4);
+            tableGrid.getColumnConstraints().add(propCol);
+        }
+
+
+        tableGrid.getRowConstraints().clear();
+
+        RowConstraints handRow = new RowConstraints(); handRow.setPercentHeight(22);
+        RowConstraints propRow = new RowConstraints(); propRow.setPercentHeight(18);
+        RowConstraints deckRow = new RowConstraints(); deckRow.setPercentHeight(20);
+
+        tableGrid.getRowConstraints().addAll(handRow, propRow, deckRow, propRow, handRow);
+
+        // --- 4. RAKİP BÖLGESİ (ÜST - Row 0) ---
+        // Rakip Banka (Sol Üst Köşe)
+        Label lblOpp = new Label("OPPONENT BANK");
+        lblOpp.setTextFill(Color.web("#e74c3c"));
+        lblOpp.getStyleClass().add("label-header");
+
+        VBox oppBankBox = new VBox(5, lblOpp, oppBankStack);
+        oppBankBox.setAlignment(Pos.TOP_CENTER);
+        oppBankBox.getStyleClass().add("zone-box");
+        tableGrid.add(oppBankBox, 0, 0);
+
+
+        if(opponentHandBox.getParent() != null) ((Pane)opponentHandBox.getParent()).getChildren().remove(opponentHandBox);
+        opponentHandBox.setAlignment(Pos.TOP_CENTER);
+        opponentHandBox.setSpacing(-50);
+
+
+        HBox oppHandContainer = new HBox(opponentHandBox);
+        oppHandContainer.setAlignment(Pos.TOP_CENTER);
+        oppHandContainer.getStyleClass().add("zone-box");
+        tableGrid.add(oppHandContainer, 1, 0, 7, 1); // Span 7 sütun
+
+// --- 5. CENTER AREA (DECK - Row 2) ---
+        setupDeckVisuals();
+
+
+        Label lblMe = new Label("MY BANK");
+        lblMe.setTextFill(Color.web("#f1c40f"));
+        lblMe.getStyleClass().add("label-header");
+
+        VBox myBankBox = new VBox(5, myBankStack, lblMe);
+        myBankBox.setAlignment(Pos.BOTTOM_CENTER);
+        myBankBox.getStyleClass().add("zone-box");
+        tableGrid.add(myBankBox, 0, 4);
+
+
+        if(playerHandBox.getParent() != null) ((Pane)playerHandBox.getParent()).getChildren().remove(playerHandBox);
+        playerHandBox.setAlignment(Pos.BOTTOM_CENTER);
+        playerHandBox.setSpacing(-50);
+
+
+        HBox myHandContainer = new HBox(playerHandBox);
+        myHandContainer.setAlignment(Pos.BOTTOM_CENTER);
+        myHandContainer.setStyle("-fx-background-color: rgba(0,0,0,0.2); -fx-background-radius: 15 15 0 0;");
+        tableGrid.add(myHandContainer, 1, 4, 7, 1);
     }
 
+    private void setupDeckVisuals() {
+        // 1. Deck Image Setup
+        ImageView deckView = new ImageView(loadImg("arka.png"));
+        deckView.setFitWidth(90);
+        deckView.setFitHeight(130);
+
+
+        javafx.scene.effect.DropShadow shadow = new javafx.scene.effect.DropShadow();
+        shadow.setColor(Color.BLACK);
+        shadow.setRadius(10);
+        deckView.setEffect(shadow);
+
+        drawDeckStack.getChildren().clear();
+        drawDeckStack.getChildren().add(deckView);
+        drawDeckStack.setStyle("-fx-cursor: hand;");
+
+
+        drawDeckStack.setOnMouseEntered(e -> {
+
+            javafx.scene.effect.DropShadow glow = new javafx.scene.effect.DropShadow();
+            glow.setColor(Color.GOLD);
+            glow.setWidth(30);
+            glow.setHeight(30);
+            deckView.setEffect(glow);
+
+
+            drawDeckStack.setScaleX(1.05);
+            drawDeckStack.setScaleY(1.05);
+        });
+
+        drawDeckStack.setOnMouseExited(e -> {
+            deckView.setEffect(shadow);
+            drawDeckStack.setScaleX(1.0);
+            drawDeckStack.setScaleY(1.0);
+        });
+
+        drawDeckStack.setOnMouseClicked(e -> {
+            javafx.animation.ScaleTransition st = new javafx.animation.ScaleTransition(javafx.util.Duration.millis(100), drawDeckStack);
+            st.setFromX(1.05); st.setFromY(1.05);
+            st.setToX(0.9); st.setToY(0.9);
+            st.setAutoReverse(true);
+            st.setCycleCount(2);
+            st.play();
+        });
+
+
+        deckLabel.setText("DECK (" + deck.size() + ")");
+        deckLabel.setTextFill(Color.LIGHTGRAY);
+        deckLabel.setFont(Font.font("Segoe UI", FontWeight.BOLD, 12));
+
+        VBox deckBox = new VBox(5, drawDeckStack, deckLabel);
+        deckBox.setAlignment(Pos.CENTER);
+
+        Label lblDiscard = new Label("TRASH");
+        lblDiscard.setTextFill(Color.web("#7f8c8d"));
+        lblDiscard.setFont(Font.font("Segoe UI", FontWeight.BOLD, 10));
+
+        discardPileStack.getStyleClass().add("deck-area");
+        discardPileStack.setPrefSize(90, 130);
+
+        VBox discardBox = new VBox(5, discardPileStack, lblDiscard);
+        discardBox.setAlignment(Pos.CENTER);
+
+        HBox centerArea = new HBox(40, deckBox, discardBox);
+        centerArea.setAlignment(Pos.CENTER);
+
+        tableGrid.add(centerArea, 2, 2, 4, 1);
+    }
     private void dealInitialHand() {
         for (int i = 0; i < 5; i++)
             drawCard();
@@ -576,53 +787,53 @@ public class GameController implements Initializable {
 
     private void prepareDeck() {
         deck.clear();
-        // Para
+        //MONEY
         addCardsToDeck("para_10m.png", 1);
         addCardsToDeck("para_5m.png", 2);
         addCardsToDeck("para_4m.png", 3);
-        addCardsToDeck("para_3m.png", 3);
-        addCardsToDeck("para_2m.png", 5);
-        addCardsToDeck("para_1m.png", 6);
-        // M�lk
-        addCardsToDeck("blue_boardwalk.png", 1);
+        addCardsToDeck("para_3m.png", 4);
+        addCardsToDeck("para_2m.png", 7);
+        addCardsToDeck("para_1m.png", 10);
+        //PROPORTIES
+        addCardsToDeck("blue_boardwalk.png", 2);
         addCardsToDeck("blue_parkplace.png", 1);
         addCardsToDeck("brown_baltic.png", 1);
         addCardsToDeck("brown_mediterranean.png", 1);
-        addCardsToDeck("green_pacific.png", 1);
-        addCardsToDeck("green_carolina.png", 1);
-        addCardsToDeck("green_pennsylvania.png", 1);
-        addCardsToDeck("yellow_atlantic.png", 1);
-        addCardsToDeck("yellow_ventnor.png", 1);
-        addCardsToDeck("yellow_marvin.png", 1);
-        addCardsToDeck("red_indiana.png", 1);
-        addCardsToDeck("red_illinois.png", 1);
-        addCardsToDeck("red_kentucky.png", 1);
-        addCardsToDeck("orange_newyork.png", 1);
-        addCardsToDeck("orange_tennessee.png", 1);
+        addCardsToDeck("green_pacific.png", 2);
+        addCardsToDeck("green_carolina.png", 2);
+        addCardsToDeck("green_pennsylvania.png", 2);
+        addCardsToDeck("yellow_atlantic.png", 2);
+        addCardsToDeck("yellow_ventnor.png", 2);
+        addCardsToDeck("yellow_marvin.png", 2);
+        addCardsToDeck("red_indiana.png", 2);
+        addCardsToDeck("red_illinois.png", 2);
+        addCardsToDeck("red_kentucky.png", 2);
+        addCardsToDeck("orange_newyork.png", 2);
+        addCardsToDeck("orange_tennessee.png", 2);
         addCardsToDeck("orange_stjames.png", 1);
-        addCardsToDeck("pink_stcharles.png", 1);
-        addCardsToDeck("pink_virginia.png", 1);
+        addCardsToDeck("pink_stcharles.png", 2);
+        addCardsToDeck("pink_virginia.png", 2);
         addCardsToDeck("pink_states.png", 1);
         addCardsToDeck("lightblue_oriental.png", 1);
-        addCardsToDeck("lightblue_vermont.png", 1);
-        addCardsToDeck("lightblue_connecticut.png", 1);
-        addCardsToDeck("railroad_bo.png", 1);
-        addCardsToDeck("railroad_short.png", 1);
+        addCardsToDeck("lightblue_vermont.png", 2);
+        addCardsToDeck("lightblue_connecticut.png", 2);
+        addCardsToDeck("railroad_bo.png", 3);
+        addCardsToDeck("railroad_short.png", 2);
         addCardsToDeck("railroad_reading.png", 1);
-        addCardsToDeck("railroad_penn.png", 1);
-        addCardsToDeck("utility_electric.png", 1);
-        addCardsToDeck("utility_water.png", 1);
-        // Aksiyon
+        addCardsToDeck("railroad_penn.png", 2);
+        addCardsToDeck("utility_electric.png", 2);
+        addCardsToDeck("utility_water.png", 2);
+        // ACTION
         addCardsToDeck("action_dealbreaker.png", 2);
         addCardsToDeck("action_justsayno.png", 3);
         addCardsToDeck("action_slydeal.png", 3);
         addCardsToDeck("action_forcedeal.png", 3);
         addCardsToDeck("action_debtcollector.png", 3);
         addCardsToDeck("action_itsmybirthday.png", 3);
-        addCardsToDeck("action_passgo.png", 10);
+        addCardsToDeck("action_passgo.png", 5);
         addCardsToDeck("action_house.png", 3);
         addCardsToDeck("action_hotel.png", 2);
-        addCardsToDeck("action_doublerent.png", 2);
+        addCardsToDeck("action_rent.png", 8);
 
         Collections.shuffle(deck);
     }
@@ -650,36 +861,123 @@ public class GameController implements Initializable {
         p.setScene(new Scene(new ScrollPane(f), 400, 300));
         p.show();
     }
+    // --- RENT CALCULATION ENGINE ---
+    private int calculateRent(String color) {
+        if (!myPropertySets.containsKey(color)) return 0;
 
-    // ========== AKS�YON KARTI FONKS�YONLARI ==========
+        StackPane setStack = myPropertySets.get(color);
+        int count = 0;
+        boolean hasHouse = false;
+        boolean hasHotel = false;
 
+
+        for (Node n : setStack.getChildren()) {
+            String data = (String) n.getUserData();
+            if (data != null) {
+                if (data.startsWith("HOUSE:")) hasHouse = true;
+                else if (data.startsWith("HOTEL:")) hasHotel = true;
+                else count++;
+            }
+        }
+
+        if (count == 0) return 0; // No deeds means no rent
+
+        // Base Rent Values
+        int rent = 0;
+        switch (color) {
+            case "DARK_BLUE":
+                rent = (count >= 2) ? 8 : 3; break;
+            case "BROWN":
+                rent = (count >= 2) ? 2 : 1; break;
+            case "UTILITY":
+                rent = (count >= 2) ? 2 : 1; break;
+            case "GREEN":
+                if (count == 1) rent = 2; else if (count == 2) rent = 4; else rent = 7; break;
+            case "YELLOW":
+                if (count == 1) rent = 2; else if (count == 2) rent = 4; else rent = 6; break;
+            case "RED":
+                if (count == 1) rent = 2; else if (count == 2) rent = 3; else rent = 6; break;
+            case "ORANGE":
+                if (count == 1) rent = 1; else if (count == 2) rent = 3; else rent = 5; break;
+            case "PINK":
+                if (count == 1) rent = 1; else if (count == 2) rent = 2; else rent = 4; break;
+            case "LIGHT_BLUE":
+                if (count == 1) rent = 1; else if (count == 2) rent = 2; else rent = 3; break;
+            case "STATION":
+                rent = count; break;
+            default: rent = 1 * count; break;
+        }
+
+        // House & Hotel Bonuses
+        if (hasHouse) rent += 3;
+        if (hasHotel) rent += 4;
+
+        return rent;
+    }
+    // --- ACTION CARD LOGIC ---
     private void handleActionCard(String fileName) {
         String lower = fileName.toLowerCase();
 
-        if (lower.contains("passgo")) {
-            drawCard();
-            drawCard();
-            showAlert("PASS GO", "2 kart çektin!");
-            try {
-                if (out != null)
-                    out.writeUTF("ACTION:passgo");
-            } catch (IOException e) {
+        // 1. RENT CARD
+        if (lower.contains("rent")) {
+            List<String> myColors = new ArrayList<>();
+            for(String c : myPropertySets.keySet()) {
+                if(!myPropertySets.get(c).getChildren().isEmpty()) {
+                    myColors.add(c);
+                }
             }
-        } else if (lower.contains("slydeal")) {
+            if (myColors.isEmpty()) {
+                showAlert("ERROR", "You have no properties to charge rent!");
+                movesPlayed--;
+                createCard("Aksiyon", fileName, true);
+            } else {
+                List<String> displayChoices = new ArrayList<>();
+                Map<String, String> displayToColor = new HashMap<>();
+
+                for (String c : myColors) {
+                    String name = getColorDisplayName(c);
+                    displayChoices.add(name);
+                    displayToColor.put(name, c);
+                }
+
+                javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(displayChoices.get(0), displayChoices);
+                dialog.setTitle("RENT TIME");
+                dialog.setHeaderText("Which color rent do you want to charge?");
+                Optional<String> result = dialog.showAndWait();
+
+                if (result.isPresent()) {
+                    String selectedColor = displayToColor.get(result.get());
+                    int amount = calculateRent(selectedColor);
+
+
+
+                    try { if(out!=null) out.writeUTF("ACTION:rent:" + amount); } catch(IOException e){}
+                } else {
+                    movesPlayed--;
+                    createCard("Aksiyon", fileName, true);
+                }
+            }
+        }
+        // 2. PASS GO
+        else if (lower.contains("passgo")) {
+            drawCard();
+            drawCard();
+            showAlert("PASS GO", "You drew 2 cards!");
+            try { if (out != null) out.writeUTF("ACTION:passgo"); } catch (IOException e) {}
+        }
+        // 3. SLY DEAL
+        else if (lower.contains("slydeal")) {
             StackPane prop = selectOpponentProperty();
             if (prop != null) {
                 String propFile = (String) prop.getUserData();
-                // DON'T transfer yet - send request and wait for response
                 pendingActionType = "slydeal";
                 pendingActionData = propFile;
-                showAlert("SLY DEAL", "M�lk �alma isteği gönderildi... Rakip yanıt bekliyor.");
-                try {
-                    if (out != null)
-                        out.writeUTF("ACTION_REQUEST:slydeal:" + propFile);
-                } catch (IOException e) {
-                }
+                showAlert("SLY DEAL", "Steal request sent... Waiting for opponent.");
+                try { if (out != null) out.writeUTF("ACTION_REQUEST:slydeal:" + propFile); } catch (IOException e) {}
             }
-        } else if (lower.contains("dealbreaker")) {
+        }
+        // 4. DEAL BREAKER
+        else if (lower.contains("dealbreaker")) {
             List<String> completeSets = new ArrayList<>();
             for (String color : oppPropertySets.keySet()) {
                 if (oppPropertySets.get(color).getChildren().size() >= getFullSetSize(color)) {
@@ -687,7 +985,6 @@ public class GameController implements Initializable {
                 }
             }
             if (!completeSets.isEmpty()) {
-                // Create Turkish display names
                 List<String> displayChoices = new ArrayList<>();
                 Map<String, String> displayToColor = new HashMap<>();
                 for (String color : completeSets) {
@@ -696,57 +993,44 @@ public class GameController implements Initializable {
                     displayToColor.put(displayName, color);
                 }
 
-                javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(
-                        displayChoices.get(0), displayChoices);
+                javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(displayChoices.get(0), displayChoices);
                 dialog.setTitle("Deal Breaker");
-                dialog.setHeaderText("Hangi seti �almak istiyorsun?");
+                dialog.setHeaderText("Which full set do you want to steal?");
                 Optional<String> result = dialog.showAndWait();
                 if (result.isPresent()) {
                     String color = displayToColor.get(result.get());
-                    // DON'T transfer yet - send request and wait for response
                     pendingActionType = "dealbreaker";
                     pendingActionData = color;
-                    showAlert("DEAL BREAKER", "Set çalma isteği gönderildi... Rakip yanıt bekliyor.");
-                    try {
-                        if (out != null)
-                            out.writeUTF("ACTION_REQUEST:dealbreaker:" + color);
-                    } catch (IOException e) {
-                    }
+                    showAlert("DEAL BREAKER", "Set steal request sent... Waiting for opponent.");
+                    try { if (out != null) out.writeUTF("ACTION_REQUEST:dealbreaker:" + color); } catch (IOException e) {}
                 }
             } else {
-                showAlert("DEAL BREAKER", "Rakipte tam set yok!");
+                showAlert("DEAL BREAKER", "Opponent has no full sets!");
+                movesPlayed--; createCard("Aksiyon", fileName, true);
             }
-        } else if (lower.contains("debtcollector")) {
-            showAlert("DEBT COLLECTOR", "Rakipten 5M talep edildi! Rakip �demeyi se�iyor...");
-            try {
-                if (out != null)
-                    out.writeUTF("ACTION:debt:5");
-            } catch (IOException e) {
-            }
-        } else if (lower.contains("birthday")) {
-            showAlert("IT'S MY BIRTHDAY", "Rakipten 2M talep edildi! Rakip ödemeyi seçiyor...");
-            try {
-                if (out != null)
-                    out.writeUTF("ACTION:birthday:2");
-            } catch (IOException e) {
-            }
-        } else if (lower.contains("house")) {
-            // House: User chooses - add to set OR put in bank as 3M
-            javafx.scene.control.Alert choiceAlert = new javafx.scene.control.Alert(
-                    javafx.scene.control.Alert.AlertType.CONFIRMATION);
-            choiceAlert.setTitle("EV KARTI");
-            choiceAlert.setHeaderText("Ev kartını nasıl kullanmak istiyorsun?");
-
-            javafx.scene.control.ButtonType btnSet = new javafx.scene.control.ButtonType("Tapu Setine Ekle");
-            javafx.scene.control.ButtonType btnBank = new javafx.scene.control.ButtonType("Bankaya Koy (3M)");
-            javafx.scene.control.ButtonType btnCancel = new javafx.scene.control.ButtonType("İptal",
-                    javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
-
+        }
+        // 5. DEBT COLLECTOR
+        else if (lower.contains("debtcollector")) {
+            showAlert("DEBT COLLECTOR", "Demanded 5M from opponent!");
+            try { if (out != null) out.writeUTF("ACTION:debt:5"); } catch (IOException e) {}
+        }
+        // 6. BIRTHDAY
+        else if (lower.contains("birthday")) {
+            showAlert("IT'S MY BIRTHDAY", "Demanded 2M from opponent!");
+            try { if (out != null) out.writeUTF("ACTION:birthday:2"); } catch (IOException e) {}
+        }
+        // 7. HOUSE
+        else if (lower.contains("house")) {
+            javafx.scene.control.Alert choiceAlert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+            choiceAlert.setTitle("HOUSE CARD");
+            choiceAlert.setHeaderText("How do you want to use the House card?");
+            javafx.scene.control.ButtonType btnSet = new javafx.scene.control.ButtonType("Add to Property Set");
+            javafx.scene.control.ButtonType btnBank = new javafx.scene.control.ButtonType("Put in Bank (3M)");
+            javafx.scene.control.ButtonType btnCancel = new javafx.scene.control.ButtonType("CANCEL", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
             choiceAlert.getButtonTypes().setAll(btnSet, btnBank, btnCancel);
             Optional<javafx.scene.control.ButtonType> result = choiceAlert.showAndWait();
 
             if (result.isPresent() && result.get() == btnSet) {
-                // Find complete sets WITHOUT house
                 List<String> availableSets = new ArrayList<>();
                 for (String color : myPropertySets.keySet()) {
                     StackPane setStack = myPropertySets.get(color);
@@ -754,11 +1038,10 @@ public class GameController implements Initializable {
                         availableSets.add(color);
                     }
                 }
-
                 if (availableSets.isEmpty()) {
-                    showAlert("HOUSE", "Ev eklenebilecek tam set yok!");
+                    showAlert("HOUSE", "No complete sets available to add a House!");
+                    movesPlayed--; createCard("Aksiyon", fileName, true);
                 } else {
-                    // Create Turkish display names
                     List<String> displayChoices = new ArrayList<>();
                     Map<String, String> displayToColor = new HashMap<>();
                     for (String color : availableSets) {
@@ -766,261 +1049,132 @@ public class GameController implements Initializable {
                         displayChoices.add(displayName);
                         displayToColor.put(displayName, color);
                     }
-
-                    javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(
-                            displayChoices.get(0), displayChoices);
-                    dialog.setTitle("Ev Kartı");
-                    dialog.setHeaderText("Hangi sete ev eklemek istiyorsun?");
+                    javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(displayChoices.get(0), displayChoices);
+                    dialog.setTitle("House Card"); dialog.setHeaderText("Select a set:");
                     Optional<String> setChoice = dialog.showAndWait();
-
                     if (setChoice.isPresent()) {
                         String color = displayToColor.get(setChoice.get());
-                        String displayName = setChoice.get();
                         StackPane setStack = myPropertySets.get(color);
-
-                        Image img = loadImg(fileName);
-                        ImageView view = new ImageView(img);
-                        view.setFitWidth(40);
-                        view.setFitHeight(40);
-                        StackPane houseVisual = new StackPane(view);
-                        houseVisual.setUserData("HOUSE:" + fileName);
-
-                        double offset = setStack.getChildren().size() * 25;
-                        houseVisual.setTranslateY(offset);
+                        Image img = loadImg(fileName); ImageView view = new ImageView(img); view.setFitWidth(40); view.setFitHeight(40);
+                        StackPane houseVisual = new StackPane(view); houseVisual.setUserData("HOUSE:" + fileName);
+                        double offset = setStack.getChildren().size() * 25; houseVisual.setTranslateY(offset);
                         setStack.getChildren().add(houseVisual);
-
-                        showAlert("HOUSE", "Ev " + displayName + " setine eklendi!");
-                        try {
-                            if (out != null)
-                                out.writeUTF("ACTION:house:" + color);
-                        } catch (IOException e) {
-                        }
+                        showAlert("HOUSE", "House added to " + setChoice.get() + " set!");
+                        try { if (out != null) out.writeUTF("ACTION:house:" + color); } catch (IOException e) {}
                     }
                 }
             } else if (result.isPresent() && result.get() == btnBank) {
-                // Add to bank as 3M
-                Image img = loadImg(fileName);
-                ImageView view = new ImageView(img);
-                view.setFitWidth(80);
-                view.setFitHeight(120);
-                StackPane visual = new StackPane(view);
-                visual.setUserData(fileName);
-                visual.setMouseTransparent(true);
-                double shift2 = myBankStack.getChildren().size() * 20;
-                visual.setTranslateX(shift2);
+                Image img = loadImg(fileName); ImageView view = new ImageView(img); view.setFitWidth(80); view.setFitHeight(120);
+                StackPane visual = new StackPane(view); visual.setUserData(fileName); addBankHoverEffect(visual);
+                double shift2 = myBankStack.getChildren().size() * 20; visual.setTranslateX(shift2);
                 myBankStack.getChildren().add(visual);
-                showAlert("BANKA", "Ev kartı 3M olarak bankaya eklendi!");
-            }
-        } else if (lower.contains("hotel")) {
-            // Hotel: User chooses - add to set (requires house) OR put in bank as 4M
-            javafx.scene.control.Alert choiceAlert = new javafx.scene.control.Alert(
-                    javafx.scene.control.Alert.AlertType.CONFIRMATION);
-            choiceAlert.setTitle("OTEL KARTI");
-            choiceAlert.setHeaderText("Otel kartını nasıl kullanmak istiyorsun?");
-            choiceAlert.setContentText("Not: Otel sadece EV OLAN setlere eklenebilir!");
-
-            javafx.scene.control.ButtonType btnSet = new javafx.scene.control.ButtonType("Tapu Setine Ekle");
-            javafx.scene.control.ButtonType btnBank = new javafx.scene.control.ButtonType("Bankaya Koy (4M)");
-            javafx.scene.control.ButtonType btnCancel = new javafx.scene.control.ButtonType("İptal",
-                    javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
-
+                showAlert("BANK", "House added to bank as 3M!");
+            } else { movesPlayed--; createCard("Aksiyon", fileName, true); }
+        }
+        // 8. HOTEL
+        else if (lower.contains("hotel")) {
+            javafx.scene.control.Alert choiceAlert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+            choiceAlert.setTitle("HOTEL CARD"); choiceAlert.setHeaderText("How do you want to use the Hotel card?");
+            javafx.scene.control.ButtonType btnSet = new javafx.scene.control.ButtonType("Add to Property Set");
+            javafx.scene.control.ButtonType btnBank = new javafx.scene.control.ButtonType("Put in Bank (4M)");
+            javafx.scene.control.ButtonType btnCancel = new javafx.scene.control.ButtonType("Cancel", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
             choiceAlert.getButtonTypes().setAll(btnSet, btnBank, btnCancel);
             Optional<javafx.scene.control.ButtonType> result = choiceAlert.showAndWait();
 
             if (result.isPresent() && result.get() == btnSet) {
-                // Find sets with house but WITHOUT hotel
                 List<String> setsWithHouse = new ArrayList<>();
                 for (String color : myPropertySets.keySet()) {
                     StackPane setStack = myPropertySets.get(color);
-                    if (setStack.getChildren().size() >= getFullSetSize(color) &&
-                            hasHouse(setStack) && !hasHotel(setStack)) {
+                    if (setStack.getChildren().size() >= getFullSetSize(color) && hasHouse(setStack) && !hasHotel(setStack)) {
                         setsWithHouse.add(color);
                     }
                 }
-
                 if (setsWithHouse.isEmpty()) {
-                    showAlert("OTEL", "Otel eklenebilecek set yok!\n(Önce ev eklemen gerekiyor)");
+                    showAlert("HOTEL", "No eligible sets! You need a full set with a House.");
+                    movesPlayed--; createCard("Aksiyon", fileName, true);
                 } else {
-                    // Create Turkish display names
-                    List<String> displayChoices = new ArrayList<>();
-                    Map<String, String> displayToColor = new HashMap<>();
-                    for (String color : setsWithHouse) {
-                        String displayName = getColorDisplayName(color);
-                        displayChoices.add(displayName);
-                        displayToColor.put(displayName, color);
-                    }
-
-                    javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(
-                            displayChoices.get(0), displayChoices);
-                    dialog.setTitle("Otel Kartı");
-                    dialog.setHeaderText("Hangi sete otel eklemek istiyorsun?");
+                    List<String> displayChoices = new ArrayList<>(); Map<String, String> displayToColor = new HashMap<>();
+                    for (String color : setsWithHouse) { String displayName = getColorDisplayName(color); displayChoices.add(displayName); displayToColor.put(displayName, color); }
+                    javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(displayChoices.get(0), displayChoices);
+                    dialog.setTitle("HOTEL CARD"); dialog.setHeaderText("Select a set:");
                     Optional<String> setChoice = dialog.showAndWait();
-
                     if (setChoice.isPresent()) {
                         String color = displayToColor.get(setChoice.get());
-                        String displayName = setChoice.get();
                         StackPane setStack = myPropertySets.get(color);
-
-                        Image img = loadImg(fileName);
-                        ImageView view = new ImageView(img);
-                        view.setFitWidth(40);
-                        view.setFitHeight(40);
-                        StackPane hotelVisual = new StackPane(view);
-                        hotelVisual.setUserData("HOTEL:" + fileName);
-
-                        double offset = setStack.getChildren().size() * 25;
-                        hotelVisual.setTranslateY(offset);
+                        Image img = loadImg(fileName); ImageView view = new ImageView(img); view.setFitWidth(40); view.setFitHeight(40);
+                        StackPane hotelVisual = new StackPane(view); hotelVisual.setUserData("HOTEL:" + fileName);
+                        double offset = setStack.getChildren().size() * 25; hotelVisual.setTranslateY(offset);
                         setStack.getChildren().add(hotelVisual);
-
-                        showAlert("HOTEL", "Otel " + displayName + " setine eklendi!");
-                        try {
-                            if (out != null)
-                                out.writeUTF("ACTION:hotel:" + color);
-                        } catch (IOException e) {
-                        }
+                        showAlert("HOTEL", "Hotel added to " + setChoice.get() + " set!");
+                        try { if (out != null) out.writeUTF("ACTION:hotel:" + color); } catch (IOException e) {}
                     }
                 }
             } else if (result.isPresent() && result.get() == btnBank) {
-                // Add to bank as 4M
-                Image img = loadImg(fileName);
-                ImageView view = new ImageView(img);
-                view.setFitWidth(80);
-                view.setFitHeight(120);
-                StackPane visual = new StackPane(view);
-                visual.setUserData(fileName);
-                visual.setMouseTransparent(true);
-                double shift2 = myBankStack.getChildren().size() * 20;
-                visual.setTranslateX(shift2);
+                Image img = loadImg(fileName); ImageView view = new ImageView(img); view.setFitWidth(80); view.setFitHeight(120);
+                StackPane visual = new StackPane(view); visual.setUserData(fileName); addBankHoverEffect(visual);
+                double shift2 = myBankStack.getChildren().size() * 20; visual.setTranslateX(shift2);
                 myBankStack.getChildren().add(visual);
-                showAlert("BANKA", "Otel kartı 4M olarak bankaya eklendi!");
-            }
-        } else if (lower.contains("forcedeal")) {
-            // Force Deal: Swap one of my properties for one of opponent's properties
-            // First select my property
+                showAlert( "BANK", "Hotel added to bank as 4M.");
+            } else { movesPlayed--; createCard("Aksiyon", fileName, true); }
+        }
+        // 9. FORCE DEAL
+        else if (lower.contains("forcedeal")) {
             List<StackPane> myProps = new ArrayList<>();
             for (StackPane setStack : myPropertySets.values()) {
                 for (Node node : setStack.getChildren()) {
                     if (node instanceof StackPane) {
                         String userData = (String) node.getUserData();
-                        if (userData != null && !userData.startsWith("HOUSE:") && !userData.startsWith("HOTEL:")) {
-                            myProps.add((StackPane) node);
-                        }
+                        if (userData != null && !userData.startsWith("HOUSE:") && !userData.startsWith("HOTEL:")) { myProps.add((StackPane) node); }
                     }
                 }
             }
+            if (myProps.isEmpty()) { showAlert("FORCE DEAL", "You have no properties to trade!"); movesPlayed--; createCard("Aksiyon", fileName, true); return; }
 
-            if (myProps.isEmpty()) {
-                showAlert("FORCE DEAL", "Senin mülkün yok!");
-                return;
-            }
-
-            // Get opponent properties
             List<StackPane> oppProps = new ArrayList<>();
             for (StackPane setStack : oppPropertySets.values()) {
                 for (Node node : setStack.getChildren()) {
                     if (node instanceof StackPane) {
                         String userData = (String) node.getUserData();
-                        if (userData != null && !userData.startsWith("HOUSE:") && !userData.startsWith("HOTEL:")) {
-                            oppProps.add((StackPane) node);
-                        }
+                        if (userData != null && !userData.startsWith("HOUSE:") && !userData.startsWith("HOTEL:")) { oppProps.add((StackPane) node); }
                     }
                 }
             }
+            if (oppProps.isEmpty()) { showAlert("FORCE DEAL", "Opponent has no properties!"); movesPlayed--; createCard("Aksiyon", fileName, true); return; }
 
-            if (oppProps.isEmpty()) {
-                showAlert("FORCE DEAL", "Rakipte mülk yok!");
-                return;
-            }
-
-            // Choose my property to give - with friendly names
-            List<String> myDisplayChoices = new ArrayList<>();
-            Map<String, String> myDisplayToFile = new HashMap<>();
-            for (StackPane prop : myProps) {
-                String myFileName = (String) prop.getUserData();
-                String displayName = getPropertyDisplayName(myFileName);
-                myDisplayChoices.add(displayName);
-                myDisplayToFile.put(displayName, myFileName);
-            }
-            javafx.scene.control.ChoiceDialog<String> myDialog = new javafx.scene.control.ChoiceDialog<>(
-                    myDisplayChoices.get(0), myDisplayChoices);
-            myDialog.setTitle("Force Deal - Senin Mülkün");
-            myDialog.setHeaderText("Hangi mülkünü vermek istiyorsun?");
+            // 1. Select My Property to Give
+            List<String> myDisplayChoices = new ArrayList<>(); Map<String, String> myDisplayToFile = new HashMap<>();
+            for (StackPane prop : myProps) { String f = (String) prop.getUserData(); String d = getPropertyDisplayName(f); myDisplayChoices.add(d); myDisplayToFile.put(d, f); }
+            javafx.scene.control.ChoiceDialog<String> myDialog = new javafx.scene.control.ChoiceDialog<>(myDisplayChoices.get(0), myDisplayChoices);
+            myDialog.setTitle("Force Deal - Give"); myDialog.setHeaderText("Select YOUR property to give:");
             Optional<String> myResult = myDialog.showAndWait();
-
-            if (!myResult.isPresent())
-                return;
-
+            if (!myResult.isPresent()) { movesPlayed--; createCard("Aksiyon", fileName, true); return; }
             String myPropFile = myDisplayToFile.get(myResult.get());
-            StackPane myProp = null;
-            for (StackPane prop : myProps) {
-                if (prop.getUserData().equals(myPropFile)) {
-                    myProp = prop;
-                    break;
-                }
-            }
 
-            // Choose opponent property to take - with friendly names
-            List<String> oppDisplayChoices = new ArrayList<>();
-            Map<String, String> oppDisplayToFile = new HashMap<>();
-            for (StackPane prop : oppProps) {
-                String oppFileName = (String) prop.getUserData();
-                String displayName = getPropertyDisplayName(oppFileName);
-                oppDisplayChoices.add(displayName);
-                oppDisplayToFile.put(displayName, oppFileName);
-            }
-            javafx.scene.control.ChoiceDialog<String> oppDialog = new javafx.scene.control.ChoiceDialog<>(
-                    oppDisplayChoices.get(0), oppDisplayChoices);
-            oppDialog.setTitle("Force Deal - Rakip Mülkü");
-            oppDialog.setHeaderText("Rakipten hangi mülkü almak istiyorsun?");
+
+            List<String> oppDisplayChoices = new ArrayList<>(); Map<String, String> oppDisplayToFile = new HashMap<>();
+            for (StackPane prop : oppProps) { String f = (String) prop.getUserData(); String d = getPropertyDisplayName(f); oppDisplayChoices.add(d); oppDisplayToFile.put(d, f); }
+            javafx.scene.control.ChoiceDialog<String> oppDialog = new javafx.scene.control.ChoiceDialog<>(oppDisplayChoices.get(0), oppDisplayChoices);
+            oppDialog.setTitle("Force Deal - Take"); oppDialog.setHeaderText("Select OPPONENT'S property to take:");
             Optional<String> oppResult = oppDialog.showAndWait();
-
-            if (!oppResult.isPresent())
-                return;
-
+            if (!oppResult.isPresent()) { movesPlayed--; createCard("Aksiyon", fileName, true); return; }
             String oppPropFile = oppDisplayToFile.get(oppResult.get());
-            StackPane oppProp = null;
-            for (StackPane prop : oppProps) {
-                if (prop.getUserData().equals(oppPropFile)) {
-                    oppProp = prop;
-                    break;
-                }
-            }
 
-            // Execute the swap - send request first, wait for response
-            if (myProp != null && oppProp != null) {
-                // DON'T transfer yet - send request and wait for response
-                pendingActionType = "forcedeal";
-                pendingActionData = myPropFile + ":" + oppPropFile;
-                showAlert("FORCE DEAL", "Takas isteği gönderildi... Rakip yanıt bekliyor.");
-                try {
-                    if (out != null)
-                        out.writeUTF("ACTION_REQUEST:forcedeal:" + myPropFile + ":" + oppPropFile);
-                } catch (IOException e) {
-                }
-            }
-        } else if (lower.contains("doublerent")) {
-            // Double Rent - Doubles the next payment you receive
-            isDoublePaymentActive = true;
-            showAlert("DOUBLE PAYMENT",
-                    "Double Payment aktif edildi!\nRakipten alacağın bir sonraki ödeme 2 katına çıkacak.\n(Debt Collector veya Birthday kartı)");
-            try {
-                if (out != null)
-                    out.writeUTF("ACTION:doublerent");
-            } catch (IOException e) {
-            }
-        } else if (lower.contains("justsayno")) {
-            // Just Say No - Can only be played defensively, not during your turn!
-            showAlert("JUST SAY NO",
-                    "Bu kart sadece savunma kartıdır!\nRakip aksiyon kartı oynadığında otomatik olarak kullanabilirsin.\nKendi turunda oynayamazsın!");
-            // Return the card back to hand - don't consume the move
-            movesPlayed--; // Undo move count since this wasn't a valid play
-            createCard("Aksiyon", fileName, true); // Return to hand
-        } else {
-            showAlert("AKS�YON", "Bu aksiyon kartı henüz desteklenmiyor.");
+            pendingActionType = "forcedeal"; pendingActionData = myPropFile + ":" + oppPropFile;
+            showAlert("FORCE DEAL", "Trade request sent...");
+            try { if (out != null) out.writeUTF("ACTION_REQUEST:forcedeal:" + myPropFile + ":" + oppPropFile); } catch (IOException e) {}
         }
 
-    }
+        // 11. JUST SAY NO
+        else if (lower.contains("justsayno")) {
+            showAlert("JUST SAY NO", "You can only play this card when the opponent plays an action against you!");
+            movesPlayed--; createCard("Aksiyon", fileName, true);
+        }
 
+        else {
+            showAlert("ACTION", "This action card is not yet supported.");
+            movesPlayed--; createCard("Aksiyon", fileName, true);
+        }
+    }
     private StackPane selectOpponentProperty() {
         List<StackPane> allProps = new ArrayList<>();
         for (StackPane setStack : oppPropertySets.values()) {
@@ -1035,7 +1189,7 @@ public class GameController implements Initializable {
             }
         }
         if (allProps.isEmpty()) {
-            showAlert("HATA", "Rakipte mülk yok!");
+            showAlert("ERROR", "Opponent has no properties!");
             return null;
         }
 
@@ -1051,8 +1205,8 @@ public class GameController implements Initializable {
 
         javafx.scene.control.ChoiceDialog<String> dialog = new javafx.scene.control.ChoiceDialog<>(
                 displayChoices.get(0), displayChoices);
-        dialog.setTitle("M�lk Se�");
-        dialog.setHeaderText("Rakipten hangi mülkü almak istiyorsun?");
+        dialog.setTitle("Select Property");
+        dialog.setHeaderText("Which property do you want to steal?");
         Optional<String> result = dialog.showAndWait();
 
         if (result.isPresent()) {
@@ -1083,7 +1237,7 @@ public class GameController implements Initializable {
             targetSet = new StackPane();
             targetSet.setAlignment(Pos.TOP_CENTER);
             targetMap.put(color, targetSet);
-            int r = fromMe ? 1 : 2;
+            int r = fromMe ? 1 : 3;
             int c = fromMe ? ++oppPropertyCol : ++myPropertyCol;
             tableGrid.add(targetSet, c, r);
         }
@@ -1120,7 +1274,7 @@ public class GameController implements Initializable {
             StackPane visual = new StackPane(view);
             visual.setUserData("para_1m.png");
             visual.setMouseTransparent(true);
-            double shift = bank.getChildren().size() * 20;
+            double shift = bank.getChildren().size() * 35;
             visual.setTranslateX(shift);
             bank.getChildren().add(visual);
         }
@@ -1200,11 +1354,11 @@ public class GameController implements Initializable {
         javafx.scene.control.Alert alert = new javafx.scene.control.Alert(
                 javafx.scene.control.Alert.AlertType.CONFIRMATION);
         alert.setTitle("JUST SAY NO");
-        alert.setHeaderText("Rakip " + actionName + " oynadı!");
-        alert.setContentText("Just Say No kart�n� kullanarak engellemek ister misin?");
+        alert.setHeaderText("Opponent played " + actionName + "!");
+        alert.setContentText("Do you want to use a 'Just Say No' card to block it?");
 
-        javafx.scene.control.ButtonType btnYes = new javafx.scene.control.ButtonType("Evet, Engelle!");
-        javafx.scene.control.ButtonType btnNo = new javafx.scene.control.ButtonType("Hayır",
+        javafx.scene.control.ButtonType btnYes = new javafx.scene.control.ButtonType("Yes, Block it!");
+        javafx.scene.control.ButtonType btnNo = new javafx.scene.control.ButtonType("No",
                 javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
 
         alert.getButtonTypes().setAll(btnYes, btnNo);
@@ -1212,7 +1366,7 @@ public class GameController implements Initializable {
 
         if (result.isPresent() && result.get() == btnYes) {
             useJustSayNo();
-            showAlert("JUST SAY NO!", actionName + " engellendi!");
+            showAlert("BLOCKED!", actionName + " has been blocked!");
             // Notify opponent that their action was blocked
             try {
                 if (out != null) {
@@ -1243,7 +1397,7 @@ public class GameController implements Initializable {
             StackPane prop = findMyProperty(propFile);
             if (prop != null) {
                 transferProperty(prop, true);
-                showAlert("SLY DEAL", "Rakip mülkünü çaldı!");
+                showAlert("SLY DEAL", "Opponent stole your property!");
             }
             try {
                 if (out != null) {
@@ -1265,7 +1419,7 @@ public class GameController implements Initializable {
                 for (Node card : cards) {
                     transferProperty((StackPane) card, true);
                 }
-                showAlert("DEAL BREAKER", "Rakip " + color + " setini �ald�!");
+                showAlert("DEAL BREAKER", "Opponent stole your " + color + " set!");
             }
             try {
                 if (out != null) {
@@ -1306,16 +1460,16 @@ public class GameController implements Initializable {
                     tableGrid.add(targetSet, c, 2);
                 }
 
-                oppPropToGain.setTranslateY(targetSet.getChildren().size() * 25);
+                oppPropToGain.setTranslateY(targetSet.getChildren().size() * 35);
                 oppPropToGain.setTranslateX(0);
                 targetSet.getChildren().add(oppPropToGain);
             }
-            showAlert("FORCE DEAL", "Rakip Force Deal oynadı! Mülkler takas edildi!");
+            showAlert("FORCE DEAL", "Opponent swapped properties with you!");
             try {
                 if (out != null) {
                     out.writeUTF("ACTION_ACCEPT:forcedeal:" + oppGives + ":" + oppTakes);
                 }
-            } catch (IOException e) {
+            } catch (IOException e) {   handleConnectionError("Connection Error");
             }
         }
     }
@@ -1348,13 +1502,13 @@ public class GameController implements Initializable {
                     targetSet.setAlignment(Pos.TOP_CENTER);
                     myPropertySets.put(color, targetSet);
                     int c = ++myPropertyCol;
-                    tableGrid.add(targetSet, c, 2);
+                    tableGrid.add(targetSet, c, 3);
                 }
                 prop.setTranslateY(targetSet.getChildren().size() * 25);
                 prop.setTranslateX(0);
                 targetSet.getChildren().add(prop);
             }
-            showAlert("SLY DEAL", "Mülk başarıyla çalındı!");
+            showAlert("SLY DEAL", "Property stolen successfully!");
             pendingActionType = null;
             pendingActionData = null;
             checkWin();
@@ -1379,7 +1533,7 @@ public class GameController implements Initializable {
                             targetSet.setAlignment(Pos.TOP_CENTER);
                             myPropertySets.put(cardColor, targetSet);
                             int c = ++myPropertyCol;
-                            tableGrid.add(targetSet, c, 2);
+                            tableGrid.add(targetSet, c, 3);
                         }
                         cardPane.setTranslateY(targetSet.getChildren().size() * 25);
                         cardPane.setTranslateX(0);
@@ -1387,15 +1541,15 @@ public class GameController implements Initializable {
                     }
                 }
             }
-            showAlert("DEAL BREAKER", color + " seti başarıyla çalındı!");
+            showAlert("DEAL BREAKER", color + " set stolen successfully!");
             pendingActionType = null;
             pendingActionData = null;
             checkWin();
         }
         // Force Deal accepted - execute the swap from our side
         else if (action.equals("forcedeal") && parts.length >= 4) {
-            String myPropFile = parts[2]; // What we gave
-            String oppPropFile = parts[3]; // What we took
+            String myPropFile = parts[2];
+            String oppPropFile = parts[3];
 
             // Find and transfer our property to opponent
             StackPane myProp = findMyProperty(myPropFile);
@@ -1427,7 +1581,7 @@ public class GameController implements Initializable {
                 targetSet.getChildren().add(oppProp);
             }
 
-            showAlert("FORCE DEAL", "Mülkler başarıyla takas edildi!");
+            showAlert("FORCE DEAL", "Properties swapped successfully!");
             pendingActionType = null;
             pendingActionData = null;
             checkWin();
@@ -1445,13 +1599,13 @@ public class GameController implements Initializable {
         // Just Say No block notification - opponent blocked our action
         if (action.equals("justsayno_block") && parts.length >= 3) {
             String blockedAction = parts[2];
-            showAlert("ENGELLENDI!", "Rakip Just Say No kullandı!\n" + blockedAction + " iptal edildi!");
+            showAlert("BLOCKED!", "Opponent used Just Say No!\n" + blockedAction + " was cancelled!");
             return;
         }
 
         // Pass Go - opponent drew 2 cards (non-blockable)
         if (action.equals("passgo")) {
-            showAlert("RAK�P", "Rakip Pass Go oynadı (2 kart çekti).");
+            showAlert("OPPONENT", "Opponent played Pass Go (Drew 2 cards).");
         }
         // Sly Deal - opponent stole a property (BLOCKABLE)
         else if (action.equals("slydeal") && parts.length >= 3) {
@@ -1462,7 +1616,7 @@ public class GameController implements Initializable {
             StackPane prop = findMyProperty(propFile);
             if (prop != null) {
                 transferProperty(prop, true);
-                showAlert("SLY DEAL", "Rakip mülkünü çaldı!");
+                showAlert("SLY DEAL", "Opponent stole your property!");
             }
         }
         // Deal Breaker - opponent stole entire set (BLOCKABLE)
@@ -1477,7 +1631,7 @@ public class GameController implements Initializable {
                 for (Node card : cards) {
                     transferProperty((StackPane) card, true);
                 }
-                showAlert("DEAL BREAKER", "Rakip " + color + " setini çaldı!");
+                showAlert("DEAL BREAKER", "Opponent stole your " + color + " set!");
             }
         }
         // Debt Collector - opponent requests 5M (BLOCKABLE)
@@ -1496,6 +1650,16 @@ public class GameController implements Initializable {
             int amount = Integer.parseInt(parts[2]);
             startPaymentMode(amount, "IT'S MY BIRTHDAY");
         }
+
+
+        else if (action.equals("rent") && parts.length >= 3) {
+            if (offerJustSayNoBlock("RENT")) {
+                return;
+            }
+            int amount = Integer.parseInt(parts[2]);
+            startPaymentMode(amount, "RENT PAYMENT");
+        }
+
         // Payment received - opponent sent payment
         else if (action.equals("payment") && parts.length >= 3) {
             String[] cards = parts[2].split(",");
@@ -1512,8 +1676,8 @@ public class GameController implements Initializable {
                         view.setFitHeight(120);
                         StackPane cardVisual = new StackPane(view);
                         cardVisual.setUserData(cardFile);
-                        cardVisual.setMouseTransparent(true);
-                        double shift = myBankStack.getChildren().size() * 20;
+                        addBankHoverEffect(cardVisual);
+                        double shift = myBankStack.getChildren().size() * 25;
                         cardVisual.setTranslateX(shift);
                         myBankStack.getChildren().add(cardVisual);
                         moneyReceived++;
@@ -1552,22 +1716,22 @@ public class GameController implements Initializable {
                     }
                 }
             }
-            String message = "Rakip �demeyi yapt�!";
+            String message = "Opponent made a payment!";
             if (moneyReceived > 0)
-                message += "\n" + moneyReceived + " para kartı bankana eklendi.";
+                message += "\n" + moneyReceived + " money cards added to your bank.";
             if (propsReceived > 0)
-                message += "\n" + propsReceived + " mülk kartı alanına eklendi.";
-            showAlert("�DEME ALINDI", message);
+                message += "\n" + propsReceived + " property cards added to your table.";
+            showAlert("PAYMENT RECEIVED", message);
         }
         // House - opponent added house
         else if (action.equals("house") && parts.length >= 3) {
             String color = parts[2];
-            showAlert("RAK�P", "Rakip " + color + " setine ev ekledi!");
+            showAlert("OPPONENT", "Opponent added a House to " + color + " set!");
         }
         // Hotel - opponent added hotel
         else if (action.equals("hotel") && parts.length >= 3) {
             String color = parts[2];
-            showAlert("RAK�P", "Rakip " + color + " setine otel ekledi!");
+            showAlert("OPPONENT", "Opponent added a Hotel to " + color + " set!");
         }
         // Force Deal - opponent wants to swap properties (BLOCKABLE)
         else if (action.equals("forcedeal") && parts.length >= 4) {
@@ -1609,11 +1773,7 @@ public class GameController implements Initializable {
                 oppPropToGain.setTranslateX(0);
                 targetSet.getChildren().add(oppPropToGain);
             }
-            showAlert("FORCE DEAL", "Rakip Force Deal oynadı! Mülkler takas edildi!");
-        }
-        // Double Rent - opponent activated double payment
-        else if (action.equals("doublerent")) {
-            showAlert("RAK�P", "Rakip Double Payment aktif etti!\nRakibe yapacağın ödeme 2 katına çıkacak!");
+            showAlert("FORCE DEAL", "Opponent played Force Deal! Properties swapped.");
         }
     }
 
@@ -1631,13 +1791,6 @@ public class GameController implements Initializable {
 
     // Start payment mode - cards become clickable
     private void startPaymentMode(int amount, String reason) {
-        // Check if double payment is active
-        if (isDoublePaymentActive) {
-            amount = amount * 2;
-            isDoublePaymentActive = false; // Reset flag
-            showAlert("DOUBLE PAYMENT!", "Ödeme miktarı 2 katına çıktı! Ödenecek: " + amount + "M");
-        }
-
         isPaymentMode = true;
         paymentAmountNeeded = amount;
         paymentAmountSelected = 0;
@@ -1646,7 +1799,7 @@ public class GameController implements Initializable {
         // Make all cards clickable with green border
         makeCardsClickableForPayment();
 
-        showAlert(reason, "Rakip " + amount + "M talep etti!\nKartlarına tıklayarak Öde (Yeşil kenarlı kartlar)");
+        showAlert(reason, "Opponent requests " + amount + "M!\nClick your Bank/Property cards to pay (Green Border).");
     }
 
     // Make all my cards clickable and highlighted
@@ -1661,8 +1814,6 @@ public class GameController implements Initializable {
             }
         }
 
-        // NOTE: Hand cards are NOT included in payment options!
-        // Players can only pay with bank cards and properties on the table.
 
         // Properties (but not house/hotel)
         for (StackPane setStack : myPropertySets.values()) {
@@ -1696,7 +1847,7 @@ public class GameController implements Initializable {
         card.setOnMouseClicked(null); // Disable further clicks
 
         // Show progress
-        System.out.println("Se�ilen: " + paymentAmountSelected + "M / " + paymentAmountNeeded + "M");
+        System.out.println("Se ilen: " + paymentAmountSelected + "M / " + paymentAmountNeeded + "M");
 
         // Check if enough
         if (paymentAmountSelected >= paymentAmountNeeded) {
@@ -1706,13 +1857,12 @@ public class GameController implements Initializable {
 
     // Payment complete - send to opponent
     private void finishPayment() {
-        // Build payment message
+
         StringBuilder cardList = new StringBuilder();
         for (StackPane card : selectedPaymentCards) {
             String fileName = (String) card.getUserData();
             cardList.append(fileName).append(",");
 
-            // Remove from my side
             Node parent = card.getParent();
             if (parent instanceof StackPane) {
                 ((StackPane) parent).getChildren().remove(card);
@@ -1721,38 +1871,52 @@ public class GameController implements Initializable {
             }
         }
 
-        // Send to opponent
+
         try {
             if (out != null) {
                 out.writeUTF("ACTION:payment:" + cardList.toString());
             }
         } catch (IOException e) {
+            handleConnectionError("Connection Error");
         }
 
-        // Reset payment mode
+
+        int paidAmount = paymentAmountSelected;
+
+
         endPaymentMode();
 
-        showAlert("ÖDEME TAMAMLANDI", paymentAmountSelected + "M Ödeme yapıldı!");
+
+        showAlert("PAYMENT COMPLETE", paidAmount + "M paid successfully!");
+
+
     }
 
-    // End payment mode - remove highlights and RESTORE click handlers
     private void endPaymentMode() {
         isPaymentMode = false;
         paymentAmountNeeded = 0;
         paymentAmountSelected = 0;
         selectedPaymentCards.clear();
 
-        // Remove highlights from bank
+
         for (Node node : myBankStack.getChildren()) {
             if (node instanceof StackPane) {
                 StackPane card = (StackPane) node;
+
+
                 card.setStyle("");
-                card.setMouseTransparent(true);
+
+
+                card.setMouseTransparent(false);
+
+
                 card.setOnMouseClicked(null);
+
+
+                addBankHoverEffect(card);
             }
         }
 
-        // RESTORE click handlers for hand cards
         for (Node node : playerHandBox.getChildren()) {
             if (node instanceof StackPane) {
                 StackPane card = (StackPane) node;
@@ -1763,10 +1927,18 @@ public class GameController implements Initializable {
                         selectCardForPayment(card);
                         return;
                     }
+
+
+                    if (isDiscardMode) {
+                        discardCardToTrash(card);
+                        return;
+                    }
+
+
                     if (!isMyTurn || isGameOver)
                         return;
                     if (movesPlayed >= MAX_MOVES) {
-                        showAlert("HAMLE BİTTİ", "Max 3 hamle!");
+                        showAlert("NO MOVES LEFT", "Max 3 moves allowed!");
                         return;
                     }
                     try {
@@ -1784,7 +1956,7 @@ public class GameController implements Initializable {
                             updateTurnBtn();
                             checkWin();
                         }
-                    } catch (Exception ex) {
+                    } catch (Exception ex) {  handleConnectionError("Connection Error");
                     }
                 });
             }
@@ -1801,7 +1973,6 @@ public class GameController implements Initializable {
             }
         }
     }
-
     // Get card value for payment
     private int getCardValue(String fileName) {
         if (fileName.contains("para") || fileName.contains("m.png")) {
@@ -1851,10 +2022,92 @@ public class GameController implements Initializable {
             ((HBox) parent).getChildren().remove(card);
         }
 
-        card.setMouseTransparent(true);
-        double shift = myBankStack.getChildren().size() * 20;
+        addBankHoverEffect(card);
+        double shift = myBankStack.getChildren().size() * 35;
         card.setTranslateX(shift);
         card.setTranslateY(0);
         myBankStack.getChildren().add(card);
+    }
+    // Hata yönetimi için yeni metod
+    private void handleConnectionError(String message) {
+        Platform.runLater(() -> {
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.setTitle("Connection Lost");
+            alert.setHeaderText("Disconnected from Server");
+            alert.setContentText(message + "\nPlease restart the game.");
+            alert.showAndWait();
+            System.exit(0);
+        });
+    }
+
+    private void addBankHoverEffect(StackPane cardVisual) {
+
+        cardVisual.setOnMouseEntered(e -> {
+            if (!isPaymentMode && !isGameOver) {
+
+                cardVisual.setViewOrder(-1000);
+
+                javafx.animation.ScaleTransition st = new javafx.animation.ScaleTransition(javafx.util.Duration.millis(200), cardVisual);
+                st.setToX(1.2);
+                st.setToY(1.2);
+                st.play();
+
+                javafx.animation.TranslateTransition tt = new javafx.animation.TranslateTransition(javafx.util.Duration.millis(200), cardVisual);
+
+                tt.setToY(-60);
+                tt.play();
+
+
+                cardVisual.setStyle("-fx-cursor: hand; -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.8), 20, 0, 0, 10);");
+            }
+        });
+
+        cardVisual.setOnMouseExited(e -> {
+            if (!isPaymentMode && !isGameOver) {
+
+                cardVisual.setViewOrder(0);
+
+
+                javafx.animation.ScaleTransition st = new javafx.animation.ScaleTransition(javafx.util.Duration.millis(200), cardVisual);
+                st.setToX(1.0);
+                st.setToY(1.0);
+                st.play();
+
+
+                javafx.animation.TranslateTransition tt = new javafx.animation.TranslateTransition(javafx.util.Duration.millis(200), cardVisual);
+                tt.setToY(0);
+                tt.play();
+
+                cardVisual.setStyle("");
+            }
+        });
+    }
+    private void discardCardToTrash(StackPane cardVisual) {
+
+        playerHandBox.getChildren().remove(cardVisual);
+
+
+        cardVisual.setOnMouseClicked(null);
+        cardVisual.setOnMouseEntered(null);
+        cardVisual.setOnMouseExited(null);
+        cardVisual.setStyle("");
+        cardVisual.setRotate(Math.random() * 20 - 10);
+
+
+        cardVisual.setScaleX(0.8);
+        cardVisual.setScaleY(0.8);
+        discardPileStack.getChildren().add(cardVisual);
+
+        try {
+            String fileName = (String) cardVisual.getUserData();
+            if (out != null) out.writeUTF("ACTION:discard:" + fileName);
+        } catch (IOException e) { }
+
+
+        if (playerHandBox.getChildren().size() <= MAX_HAND_SIZE) {
+            isDiscardMode = false;
+            playerHandBox.setStyle("");
+            showAlert("DONE", "Hand limit reached. You can now press 'End Turn'.");
+        }
     }
 }

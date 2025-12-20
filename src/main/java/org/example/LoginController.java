@@ -16,19 +16,19 @@ public class LoginController {
     private Label errorLabel;
 
     // Store player name to pass to GameController
-    public static String myPlayerName = "Oyuncu";
+    public static String myPlayerName = "Player";
 
     @FXML
     private void onStartGame() {
         String name = playerNameField.getText().trim();
 
         if (name.isEmpty()) {
-            errorLabel.setText("Lütfen ismini gir!");
+            errorLabel.setText("Please enter your name!");
             return;
         }
 
         if (name.length() < 2) {
-            errorLabel.setText("İsim en az 2 karakter olmalı!");
+            errorLabel.setText("Name must be at least 2 characters!");
             return;
         }
 
@@ -44,7 +44,7 @@ public class LoginController {
             stage.setScene(new Scene(root));
             stage.setTitle("Monopoly Deal - " + name);
         } catch (Exception e) {
-            errorLabel.setText("Oyun yüklenemedi!");
+            errorLabel.setText("Failed to load game!");
             e.printStackTrace();
         }
     }
